@@ -7,6 +7,7 @@ type ParsedSms = {
   currency: "PKR" | "INR";
   transactionId: string | null;
   senderName: string | null;
+  senderBank: string | null;
   occurredAt: string | null;
 };
 
@@ -14,14 +15,49 @@ function parseSms(provider: Provider, raw: string): ParsedSms {
   const currency = provider === "mcb" ? "PKR" : "INR";
   const amountMatch = raw.match(/(?:PKR|INR|Rs\.?|₹)\s*([\d,]+(?:\.\d{1,2})?)/i)
     ?? raw.match(/(?:received|credited|payment of)\s*(?:PKR|INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)/i);
-  const transactionMatch = raw.match(/(?:transaction\s*(?:id|no|number)|reference\s*(?:id|no|number)?|ref(?:erence)?|utr|rrn|upi\s*ref(?:erence)?)\s*[:#\-]?\s*([A-Z0-9-]{6,})/i);
-  const senderMatch = raw.match(/(?:from|sender|received from|paid by)\s*[:\-]?\s*([A-Z][A-Z .'-]{2,50}?)(?=\s+(?:on|at|via|ref|utr|rrn|txn|transaction)\b|[,.;\n]|$)/i);
+
+  const transactionMatch = raw.match(/(?:tx\s*id|transaction\s*(?:id|no|number)|reference\s*(?:id|no|number)?|ref(?:erence)?|utr|rrn|upi\s*ref(?:erence)?)\s*[:#\-]?\s*([A-Z0-9-]{6,})/i);
+
+  let senderName: string | null = null;
+  let senderBank: string | null = null;
+
+  if (provider === "mcb") {
+    // Example: "received from Muhammad Hamza SadaPay in your MCB A/C..."
+    const segment = raw.match(/received\s+from\s+(.+?)\s+in\s+your\s+MCB\b/i)?.[1]?.trim();
+    if (segment) {
+      const knownSenderBanks = [
+        "SadaPay", "NayaPay", "JazzCash", "Easypaisa",
+        "Habib Bank Ltd", "HBL", "UBL", "Meezan Bank",
+        "Bank Alfalah", "Allied Bank", "Bank of Punjab",
+      ];
+      const lowerSegment = segment.toLowerCase();
+      const bank = knownSenderBanks.find((name) =>
+        lowerSegment.endsWith(` ${name.toLowerCase()}`)
+      );
+      if (bank) {
+        senderBank = bank;
+        senderName = segment.slice(0, segment.length - bank.length).trim();
+      } else {
+        senderName = segment;
+      }
+    }
+  } else {
+    // Example: "from MOHIT DALAL on 24-12-26.UPI Ref:..."
+    senderName = raw.match(/\bfrom\s+(.+?)\s+on\s+\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/i)?.[1]?.trim() ?? null;
+  }
+
+  if (!senderName) {
+    const genericSender = raw.match(/(?:from|sender|paid by)\s*[:\-]?\s*([A-Z][A-Z .'-]{2,50}?)(?=\s+(?:on|at|via|ref|utr|rrn|txn|transaction)\b|[,.;\n]|$)/i);
+    senderName = genericSender?.[1]?.trim() ?? null;
+  }
+
   const dateMatch = raw.match(/\b(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}(?:[ T]+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?)?)\b/i);
   return {
     amount: amountMatch ? Number(amountMatch[1].replace(/,/g, "")) : null,
     currency,
     transactionId: transactionMatch?.[1] ?? null,
-    senderName: senderMatch?.[1]?.trim() ?? null,
+    senderName,
+    senderBank,
     occurredAt: dateMatch?.[1] ?? null,
   };
 }
@@ -70,6 +106,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       provider,
       transaction_id: parsed.transactionId,
       sender_name: parsed.senderName,
+      sender_bank: parsed.senderBank,
       amount: parsed.amount,
       currency: parsed.currency,
       occurred_at_text: parsed.occurredAt,
@@ -83,7 +120,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(200).json({ status: "duplicate", transactionId: parsed.transactionId });
   }
   if (!insert.ok) {
-    // A unique-constraint conflict can also be returned as 400 by PostgREST.
     const detail = await insert.text();
     if (insert.status === 400 && /duplicate key|unique constraint/i.test(detail)) {
       return res.status(200).json({ status: "duplicate", transactionId: parsed.transactionId });
