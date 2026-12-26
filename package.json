@@ -1,0 +1,12 @@
+{
+  "name": "haxtanx-bank-sms-webhook",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@vercel/node": "^5.1.0",
+    "typescript": "^5.7.2"
+  }
+}
