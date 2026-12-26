@@ -30,8 +30,9 @@ function parseSms(provider: Provider, raw: string): ParsedSms {
         "Habib Bank Ltd", "HBL", "UBL", "Meezan Bank",
         "Bank Alfalah", "Allied Bank", "Bank of Punjab",
       ];
+      const lowerSegment = segment.toLowerCase();
       const bank = knownSenderBanks.find((name) =>
-        new RegExp(`\\s+${name.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&")}\\s*$`, "i").test(segment)
+        lowerSegment.endsWith(` ${name.toLowerCase()}`)
       );
       if (bank) {
         senderBank = bank;
